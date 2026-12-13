@@ -1,0 +1,18 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {analyze,compare,seed} from '../web/engine.mjs';
+const task=(id,duration,deps=[],due=100,status='todo')=>({id,title:id,owner:'A',team:'T',duration,deps,due,status});
+test('empty workspace',()=>assert.equal(analyze([]).finish,0));
+test('chain computes finish and zero slack',()=>{const a=analyze([task('a',2),task('b',3,['a'])]);assert.equal(a.finish,5);assert.deepEqual(a.critical,['a','b']);});
+test('parallel branches compute slack',()=>{const a=analyze([task('a',2),task('b',5),task('c',1,['a','b'])]);assert.equal(a.result.a.slack,3);assert.deepEqual(a.critical,['b','c']);});
+test('join waits for longest prerequisite',()=>assert.equal(analyze([task('a',2),task('b',4),task('c',1,['a','b'])]).result.c.start,4));
+test('cycle rejected',()=>assert.throws(()=>analyze([task('a',1,['b']),task('b',1,['a'])]),/cycle/));
+test('unknown dependency rejected',()=>assert.throws(()=>analyze([task('a',1,['b'])]),/dependency/));
+test('self dependency rejected',()=>assert.throws(()=>analyze([task('a',1,['a'])]),/dependency/));
+test('duplicate ID rejected',()=>assert.throws(()=>analyze([task('a',1),task('a',2)]),/unique/));
+test('invalid duration rejected',()=>assert.throws(()=>analyze([task('a',0)]),/positive/));
+test('invalid delay rejected',()=>assert.throws(()=>analyze([task('a',1)],{a:-1}),/delay/));
+test('delay within slack does not affect finish',()=>assert.equal(compare([task('a',2),task('b',5)],'a',2).delta,0));
+test('delay propagates to downstream tasks',()=>{const a=compare([task('a',2),task('b',3,['a']),task('c',1,['b'])],'a',2);assert.equal(a.delta,2);assert.deepEqual(a.affected,['b','c']);});
+test('simulation does not mutate inputs',()=>{const ts=structuredClone(seed),before=JSON.stringify(ts);compare(ts,'frontend',3);assert.equal(JSON.stringify(ts),before);});
+test('risk uses deadline and excludes completed tasks',()=>{const a=analyze([task('a',5,[],2),task('b',5,[],2,'done')]);assert.deepEqual(a.atRisk,['a']);});
+test('blocked uses predecessor status',()=>{const a=analyze([task('a',1),task('b',1,['a']),task('c',1,[] ,100,'done'),task('d',1,['c'])]);assert.deepEqual(a.blocked,['b']);});
+test('sample forecast and simulated impact',()=>{const a=compare(seed,'frontend',3);assert.equal(a.base.finish,20);assert.equal(a.delta,3);assert.deepEqual(a.affected,['sync','qa','launch']);});
